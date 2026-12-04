@@ -1,6 +1,7 @@
 import { packet } from '../distribution/receipts.mjs';
 import { closure } from '../lineage/nodes.mjs';
 import { recheck } from '../lineage/vetting.mjs';
+import { currentRule } from '../lineage/policy.mjs';
 import { globalAudit } from '../rights/registry.mjs';
 import { hash, own } from '../rights/values.mjs';
 
@@ -37,6 +38,36 @@ function checkStop(stop, issue) {
   }
 }
 
+function checkBatch(state, batch, issue) {
+  for (const source of batch.sources) {
+    const node = own(state.nodes, source);
+    if (!node || node.form !== 'source' || node.collection !== batch.collection) {
+      issue('batch_source', '采样批引用了不存在或非原始的資料');
+    }
+    const owner = Object.values(state.batches).find((entry) => entry.sources.includes(source));
+    if (owner?.id !== batch.id) issue('batch_duplicate_source', '原始资料同时属于多个采样批');
+  }
+  if (batch.confirmed && batch.confirmed.by === batch.by) {
+    issue('batch_independence', '采样批核准人与登记人相同');
+  }
+}
+
+function checkRule(state, rule, issue) {
+  const previous = rule.previous === null ? null : own(state.coverageRules, rule.previous);
+  if (previous && rule.minimumSources < previous.minimumSources) {
+    issue('rule_loosened', '覆盖规则降低了独立来源要求');
+  }
+  if (previous && rule.minimumBatches < previous.minimumBatches) {
+    issue('rule_loosened', '覆盖规则降低了独立采样批要求');
+  }
+  const earlier = Object.values(state.coverageRules).filter((entry) => entry.id !== rule.id &&
+    entry.collection === rule.collection && entry.recordedAt <= rule.recordedAt);
+  if (earlier.some((entry) => entry.takesEffect > rule.takesEffect &&
+      entry.minimumSources < rule.minimumSources)) {
+    issue('rule_precedence', '较晚登记的规则会先于已登记规则生效且要求更低');
+  }
+}
+
 function checkRelease(state, release, issue) {
   const target = Object.fromEntries(
     ['collection', 'purpose', 'recipients', 'items', 'languages', 'starts', 'ends']
@@ -53,6 +84,22 @@ function checkRelease(state, release, issue) {
   } else if (!release.invalidated && release.approved?.decision !== 'deny' && release.ends > state.at &&
     !recheck(state, release).ok) {
     issue('unpropagated_stop', '当前发布未记录应有的撤回');
+  }
+  if (release.published && release.approved?.decision !== 'approve') {
+    issue('publish_without_approval', '发布缺少独立批准');
+  }
+  if (release.review && release.review.rule !== currentRule(state, release.collection, release.review.at)?.id) {
+    issue('review_rule', '复核所引用的规则在当时尚未生效');
+  }
+  if (release.published) {
+    const live = currentRule(state, release.collection, release.published.at);
+    if ((release.published.rule ?? null) !== (live?.id ?? null)) {
+      issue('publish_rule', '首次发布未按当时生效的规则记录');
+    }
+    if ((release.rule?.id ?? null) !== (live?.id ?? null) &&
+      !(release.review?.decision === 'approve' && release.review.rule === (live?.id ?? null))) {
+      issue('review_required', '跨越规则生效时间的首次发布缺少新规则复核');
+    }
   }
   for (const [recipient, delivery] of Object.entries(release.deliveries)) {
     if (!release.published || !release.recipients.includes(recipient) ||
@@ -73,9 +120,16 @@ export function inspectState(state, actor) {
   for (const item of Object.values(state.nodes)) {
     checkNode(state, item, (field, description) => issues.push({ id: item.id, field, description }));
   }
+  for (const item of Object.values(state.batches ?? {})) {
+    checkBatch(state, item, (field, description) => issues.push({ id: item.id, field, description }));
+  }
+  for (const item of Object.values(state.coverageRules ?? {})) {
+    checkRule(state, item, (field, description) => issues.push({ id: item.id, field, description }));
+  }
   for (const item of Object.values(state.releases)) {
     checkRelease(state, item, (field, description) => issues.push({ id: item.id, field, description }));
   }
   return { status: issues.length ? 'inconsistent' : 'consistent', issues,
-    nodes: Object.keys(state.nodes).length, releases: Object.keys(state.releases).length };
+    nodes: Object.keys(state.nodes).length, releases: Object.keys(state.releases).length,
+    batches: Object.keys(state.batches ?? {}).length, rules: Object.keys(state.coverageRules ?? {}).length };
 }

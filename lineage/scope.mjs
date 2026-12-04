@@ -1,6 +1,9 @@
 import { allowed, purposes } from '../rights/registry.mjs';
-import { clock, fields, ids, own, pick, requireFact } from '../rights/values.mjs';
+import { clock, fields, ids, own, order, pick, requireFact } from '../rights/values.mjs';
+import { batchForSource, proven } from './batches.mjs';
 import { closure, nodeOf } from './nodes.mjs';
+import { ruleFor, ruleSummary } from './policy.mjs';
+import { coverageByLanguage } from './vetting.mjs';
 
 function accessibleForPurpose(state, root, target) {
   const byRecipient = [];
@@ -44,11 +47,18 @@ export function nextWindow(state, actor, raw, at) {
   requireFact(from >= at, 'history_required', '预查从当前时点开始');
   const blocked = closure(state, [root.id]).filter((entry) => own(state.holds, entry.id) &&
     !state.holds[entry.id].recovered).map((entry) => entry.id);
-  if (blocked.length) return { node: root.id, blocked, recipients: [] };
+  const rule = ruleFor(state, { collection: root.collection, starts: from }, at);
+  const scope = { purpose, recipients, from, derivative: root.form !== 'source' };
+  const batches = coverageByLanguage(state, root.sources, rule);
+  const uncovered = root.sources.filter((source) => {
+    const batch = batchForSource(state, source);
+    return !proven(batch);
+  }).sort(order);
+  if (blocked.length) return { node: root.id, blocked, rule: ruleSummary(rule), recipients: [] };
   return {
-    node: root.id, blocked, recipients: accessibleForPurpose(state, root, {
-      purpose, recipients, from, derivative: root.form !== 'source',
-    }),
+    node: root.id, blocked, rule: ruleSummary(rule),
+    batchCoverage: batches.batchCoverage, unprovenSources: uncovered,
+    recipients: accessibleForPurpose(state, root, scope),
   };
 }
 
@@ -60,14 +70,23 @@ export function languageCoverage(state, actor, raw) {
   const byLanguage = new Map();
   for (const node of nodes) {
     const current = byLanguage.get(node.language) ?? { language: node.language,
-      original: [], derived: [], held: [], from: new Set() };
+      original: [], derived: [], held: [], from: new Set(), batches: new Set(), unproven: [] };
     if (node.form === 'source') current.original.push(node.id);
     else current.derived.push(node.id);
     if (own(state.holds, node.id) && !state.holds[node.id].recovered) current.held.push(node.id);
-    for (const source of node.sources) current.from.add(source);
+    for (const source of node.sources) {
+      current.from.add(source);
+      const batch = batchForSource(state, source);
+      if (proven(batch)) current.batches.add(batch.id);
+      else current.unproven.push(source);
+    }
     byLanguage.set(node.language, current);
   }
   const reports = [...byLanguage.values()].sort((a, b) => a.language < b.language ? -1 : 1)
-    .map(({ from, ...report }) => ({ ...report, independentlyTraced: from.size }));
+    .map(({ from, batches, unproven, ...report }) => ({
+      ...report, independentlyTraced: from.size,
+      independentBatches: batches.size, batchIds: [...batches].sort(order),
+      unprovenSources: [...new Set(unproven)].sort(order),
+    }));
   return { node: root.id, independentTotal: root.sources.length, languages: reports };
 }

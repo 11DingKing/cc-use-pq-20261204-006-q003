@@ -1,12 +1,67 @@
 import { chooseGrant, fits, grantOf } from '../rights/grants.mjs';
 import { collectionOf } from '../rights/registry.mjs';
 import { clock, day, order, own, requireFact } from '../rights/values.mjs';
+import { batchForSource, proven } from './batches.mjs';
 import { closure, nodeOf } from './nodes.mjs';
+import { ruleFor, ruleSummary } from './policy.mjs';
 
-export function scan(state, target) {
+export function coverageByLanguage(state, sources, rule) {
+  const sourceCounts = {};
+  const provenCounts = {};
+  const unprovenBy = {};
+  for (const source of sources) {
+    const language = state.nodes[source].language;
+    sourceCounts[language] = (sourceCounts[language] ?? 0) + 1;
+    const batch = batchForSource(state, source);
+    if (proven(batch)) {
+      provenCounts[language] ??= new Set();
+      provenCounts[language].add(batch.id);
+    } else {
+      (unprovenBy[language] ??= []).push(source);
+    }
+  }
+  const legacy = rule.minimumBatches === 0;
+  const batchCoverage = {};
+  const coverage = {};
+  for (const language of Object.keys(sourceCounts).sort(order)) {
+    const batchIds = [...(provenCounts[language] ?? [])].sort(order);
+    batchCoverage[language] = batchIds;
+    coverage[language] = legacy ? sourceCounts[language] : batchIds.length;
+  }
+  return { sourceCounts, batchCoverage, coverage, unprovenBy, legacy };
+}
+
+function checkLanguages(state, target, rule, sources) {
+  const { sourceCounts, batchCoverage, coverage, unprovenBy, legacy } = coverageByLanguage(state, sources, rule);
+  const relevant = target.languages.slice();
+  const inRule = (language) => rule.languages.includes(language);
+  const missingLanguages = relevant.filter((language) => {
+    if (!inRule(language)) return true;
+    if ((sourceCounts[language] ?? 0) < rule.minimumSources) return true;
+    return !legacy && (batchCoverage[language] ?? []).length < rule.minimumBatches;
+  });
+  const batchGaps = relevant.map((language) => ({
+    language,
+    inRule: inRule(language),
+    requiredSources: rule.minimumSources,
+    sources: sourceCounts[language] ?? 0,
+    requiredBatches: legacy ? 0 : rule.minimumBatches,
+    batches: (batchCoverage[language] ?? []).length,
+    batchIds: batchCoverage[language] ?? [],
+    unprovenSources: (unprovenBy[language] ?? []).slice().sort(order),
+  })).filter((gap) => !gap.inRule || gap.sources < gap.requiredSources ||
+    gap.batches < gap.requiredBatches);
+  return {
+    coverage, sourceCoverage: sourceCounts, batchCoverage, batchGaps,
+    missingLanguages, legacy,
+  };
+}
+
+export function scan(state, target, options = {}) {
   const policy = collectionOf(state, target.collection);
   const releases = target.items.map((id) => nodeOf(state, id));
   requireFact(releases.every((node) => node.collection === policy.id), 'item_scope', '包内资料跨资料集');
+  const rule = options.rule ?? ruleFor(state, target, options.at ?? state.at);
   const graph = closure(state, target.items);
   const held = graph.filter((node) => own(state.holds, node.id) && !state.holds[node.id].recovered);
   const requirements = new Map();
@@ -17,12 +72,7 @@ export function scan(state, target) {
     }
   }
   const sources = [...requirements.keys()].sort(order);
-  const coverage = {};
-  for (const source of sources) {
-    const language = state.nodes[source].language;
-    coverage[language] = (coverage[language] ?? 0) + 1;
-  }
-  const missingLanguages = target.languages.filter((key) => (coverage[key] ?? 0) < policy.minimumSources);
+  const languages = checkLanguages(state, target, rule, sources);
   const missing = [];
   const authorizations = [];
   for (const source of sources) {
@@ -35,9 +85,16 @@ export function scan(state, target) {
     }
   }
   return {
-    authorizations, missing, coverage, missingLanguages, held: held.map((node) => node.id),
+    authorizations, missing,
+    ...languages,
+    gaps: {
+      permission: missing.map(({ source, recipient }) => ({ kind: 'permission', source, recipient })),
+      provenance: languages.batchGaps.map(({ language, ...gap }) => ({ kind: 'provenance', language, ...gap })),
+    },
+    rule: ruleSummary(rule),
+    held: held.map((node) => node.id),
     graph: graph.map((node) => node.id), sources,
-    ok: !held.length && !missingLanguages.length && !missing.length,
+    ok: !held.length && !languages.missingLanguages.length && !missing.length,
   };
 }
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
-import { at, draft, grant, node, registry, temp } from './scenario.mjs';
+import { at, batch, draft, grant, node, registry, rule, temp } from './scenario.mjs';
 
 const cli = fileURLToPath(new URL('../bin/archive.mjs', import.meta.url));
 
@@ -26,10 +26,28 @@ temp((folder) => {
   submit('aligned', 'curator', 3, node('alignment', 'zh', ['source-zh', 'source-fr']));
   submit('zh-right', 'steward', 4, grant('source-zh'));
   submit('fr-right', 'steward', 4, grant('source-fr'));
+  submit('batch-zh', 'curator', 5, batch('zh', ['source-zh'], { sampled: at(1) }));
+  submit('batch-fr', 'curator', 5, batch('fr', ['source-fr'], { sampled: at(2) }));
+  submit('attest-zh', 'reviewer', 5, {
+    kind: 'confirm-batch', batch: 'batch-zh', evidence: '1'.repeat(64), note: '来源证明',
+  });
+  submit('attest-fr', 'reviewer', 5, {
+    kind: 'confirm-batch', batch: 'batch-fr', evidence: '2'.repeat(64), note: '来源证明',
+  });
+  submit('rule-q3', 'steward', 5, rule('q3', { takesEffect: at(9), minimumSources: 1, minimumBatches: 1 }));
   const proposed = submit('publication', 'curator', 6, draft());
   submit('reviewed', 'reviewer', 7, {
     kind: 'approve-release', release: proposed.id, seal: proposed.seal, decision: 'approve', note: '独立复核',
   });
+  const beforeEffect = query('audit', 8, 'detail', { release: proposed.id });
+  assert.equal(beforeEffect.status, 'approved');
+  const rereviewed = submit('rereviewed', 'reviewer', 9, {
+    kind: 'review-release', release: proposed.id, rule: 'rule-q3', decision: 'approve', note: '按采样批规则复核',
+  });
+  assert.equal(rereviewed.status, 'reviewed');
+  const history = query('audit', 9, 'release-history', { release: proposed.id });
+  assert.equal(history.reviewRequired, true);
+  assert.equal(history.review.rule, 'rule-q3');
   submit('published', 'curator', 10, { kind: 'publish-release', release: proposed.id });
   submit('collected', 'east', 11, { kind: 'collect', release: proposed.id });
   const issued = query('east', 11, 'packet', { release: proposed.id });
@@ -57,5 +75,5 @@ temp((folder) => {
   assert.equal(audit.status, 'verified');
   console.log(JSON.stringify({ authorised: proposed.sources, withdrawn: stopped.stopped.length,
     notified: notices.items[0].outstanding.length, blocked: blocked.code,
-    receipt: review.status, historical: verified.issued, verified: audit.position }));
+    receipt: review.status, historical: verified.issued, rule: rereviewed.rule, verified: audit.position }));
 });

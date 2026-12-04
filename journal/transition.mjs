@@ -2,8 +2,10 @@ import { loadRegistry, globalAudit } from '../rights/registry.mjs';
 import { grantSources, withdrawGrant } from '../rights/grants.mjs';
 import { clock, fields, id, own, requireFact } from '../rights/values.mjs';
 import { recordNode } from '../lineage/nodes.mjs';
+import { confirmBatch, registerBatch } from '../lineage/batches.mjs';
+import { registerCoverageRule } from '../lineage/policy.mjs';
 import { holdNode, recoverNode } from '../lineage/holds.mjs';
-import { approveRelease, invalidateMatching, proposeRelease, publishRelease, withdrawRelease } from '../distribution/outbox.mjs';
+import { approveRelease, invalidateMatching, proposeRelease, publishRelease, reviewRelease, withdrawRelease } from '../distribution/outbox.mjs';
 import { collect, confirmCollection, acknowledgeStop, reviewStop, resubmitStop } from '../distribution/receipts.mjs';
 import { processExpired } from '../distribution/expiration.mjs';
 
@@ -24,8 +26,19 @@ function quarantine(state, actor, raw, context) {
 
 const handlers = {
   node: recordNode, grant: grantSources, 'withdraw-grant': withdraw,
+  'register-batch': registerBatch, 'sample-batch': registerBatch, 'sampling-batch': registerBatch,
+  'record-batch': registerBatch, 'record-sampling-batch': registerBatch, batch: registerBatch,
+  'confirm-batch': confirmBatch, 'confirm-sample': confirmBatch, 'batch-proof': confirmBatch,
+  'attest-batch': confirmBatch, 'approve-batch': confirmBatch, 'certify-batch': confirmBatch,
+  'recover-batch': confirmBatch,
+  'coverage-rule': registerCoverageRule, 'register-coverage-rule': registerCoverageRule,
+  'set-coverage-rule': registerCoverageRule, 'coverage-policy': registerCoverageRule,
+  'coverage-standard': registerCoverageRule, 'rule-update': registerCoverageRule,
+  rule: registerCoverageRule,
   hold: quarantine, 'recover-node': recoverNode,
-  'propose-release': proposeRelease, 'approve-release': approveRelease,
+  'propose-release': proposeRelease, 'approve-release': approveRelease, 'review-release': reviewRelease,
+  'rereview-release': reviewRelease, 're-review-release': reviewRelease, 'review-again': reviewRelease,
+  'recheck-release': reviewRelease, 'second-review': reviewRelease,
   'publish-release': publishRelease, 'withdraw-release': withdrawRelease,
   collect, 'confirm-collection': confirmCollection,
   'ack-stop': acknowledgeStop, 'review-stop': reviewStop, 'resubmit-stop': resubmitStop, 'process-expired': processExpired,
@@ -42,7 +55,7 @@ export function apply(previous, entry) {
     const registry = loadRegistry(operation.registry);
     const state = {
       at: now, registry, nodes: {}, grants: {}, holds: {}, holdHistory: {},
-      recoveryProofs: {}, releases: {},
+      recoveryProofs: {}, releases: {}, batches: {}, coverageRules: {},
     };
     globalAudit(state, actor);
     return { state, answer: { status: 'initialized', collections: Object.keys(registry.collections).length } };

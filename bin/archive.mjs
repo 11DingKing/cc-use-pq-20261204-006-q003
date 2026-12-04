@@ -18,7 +18,11 @@ archive DB audit ACTOR
 archive DB rebuild ACTOR
 archive DB verify-state ACTOR
 archive DB export ACTOR POSITION
-archive DB restore ACTOR ARCHIVE.json CHECKPOINT.json`;
+archive DB restore ACTOR ARCHIVE.json CHECKPOINT.json
+
+登记采样批的材料 kind 为 register-batch，核准来源证明为 confirm-batch，
+预先登记覆盖规则为 coverage-rule。跨越规则生效时刻才首次发布的单在发布前
+须由审核员用 review-release 按新规则复核。`;
 
 function arity(args, count) {
   requireFact(args.length === count, 'arguments', '参数数量不符，请用 --help');

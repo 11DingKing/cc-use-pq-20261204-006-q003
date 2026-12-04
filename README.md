@@ -19,11 +19,13 @@ npm run build
 
 1. 用 `init` 导入名册。名册包含资料集、可用语种、各语种的最低独立来源数和人员职责。操作需指定账本、人员、UTC 时间、请求号及 JSON 文件。单独的 `-` 表示从标准输入读取 JSON。
 2. 编辑人员用 `submit` 登记 `node`。原始资料没有父项，译文和对齐结果引用已登记的父项。派生资料共享同一原始来源时，在语种覆盖中只计一次。
-3. 权限管理员用 `grant` 授权原始资料。每份授权记录用途、接收方、起止时间及是否允许派生使用。发布期内，每位接收方对全部相关原始资料都需要有效授权。
-4. 编辑人员通过 `preview` 查询拟发布资料的资格，然后以 `propose-release` 固定发布范围和授权依据。独立审核员提交 `approve-release` 时需提交原发布单的 `seal`。编辑在起效后办理 `publish-release`。接收方提交 `collect` 后可用 `packet` 查询自己的清单摘要。
-5. 管理员可撤回授权、隔离上游资料或撤回发布。到期清理由 `process-expired` 分批办理。停用通知只发给已领取者。接收方提交 `ack-stop`，审核员以 `review-stop` 独立处理。退回后可用 `resubmit-stop` 提交新证据，已有回证和决定按办理顺序保留。
+3. 编辑人员用 `register-batch` 把同一次采集切分出的原始资料登记为一个采样批。同批的原件、译文和对齐件在覆盖中只算一个独立样本。旧资料可以没有批次证明，之后由审核员用 `confirm-batch` 补记来源证明；补记只影响此后的可办资格。
+4. 资料集负责人用 `coverage-rule` 预先登记新的覆盖标准（各语种最低独立来源数与最低独立采样批数），并指定生效时刻。已按旧规则发布的包按原约定交付到期，除非授权撤回或资料另行隔离；跨越生效时刻才首次发布的单须按新规则复核。
+5. 权限管理员用 `grant` 授权原始资料。每份授权记录用途、接收方、起止时间及是否允许派生使用。发布期内，每位接收方对全部相关原始资料都需要有效授权。
+6. 编辑人员通过 `preview` 查询拟发布资料的资格，然后以 `propose-release` 固定发布范围和授权依据。独立审核员提交 `approve-release` 时需提交原发布单的 `seal`。若在首次发布前有更新规则生效，审核员须先以 `review-release` 按新规则复核；复核决定与原批准分开记录。编辑在起效后办理 `publish-release`。接收方提交 `collect` 后可用 `packet` 查询自己的清单摘要。
+7. 管理员可撤回授权、隔离上游资料或撤回发布。到期清理由 `process-expired` 分批办理。停用通知只发给已领取者。接收方提交 `ack-stop`，审核员以 `review-stop` 独立处理。退回后可用 `resubmit-stop` 提交新证据，已有回证和决定按办理顺序保留。
 
-查询文件使用 `{ "view": "...", "args": { ... } }`。接收方可通过 `notice-inbox` 查看自己的待办，审核台账的人员可以查询 `pending-stops` 和 `receipt-matrix`。有权限的人员可以按发布单与接收方查询 `resolution-history`。带分页的查询可接收 `limit` 和 `after`，从返回的 `next` 继续。各项输入示例见 `examples/scenario.mjs` 和 `examples/acceptance.mjs`。
+查询文件使用 `{ "view": "...", "args": { ... } }`。接收方可通过 `notice-inbox` 查看自己的待办，审核台账的人员可以查询 `pending-stops` 和 `receipt-matrix`。有权限的人员可以按发布单与接收方查询 `resolution-history`。带分页的查询可接收 `limit` 和 `after`，从返回的 `next` 继续。`coverage-rules`、`coverage-rule`、`batch-register`、`batch-detail` 和 `release-history` 分别用于核对覆盖规则、采样批登记和某一发布单在当时与现行规则下的依据；`coverage` 查询同时列出未获许可的收件人/来源组合和未达标的独立采样批。各项输入示例见 `examples/scenario.mjs` 和 `examples/acceptance.mjs`。
 
 ## 核验与恢复
 

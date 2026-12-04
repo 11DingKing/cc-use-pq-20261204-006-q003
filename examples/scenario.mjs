@@ -47,6 +47,20 @@ export function draft(options = {}) {
   };
 }
 
+export function batch(key, sources, options = {}) {
+  return {
+    kind: 'register-batch', collection: 'readings', name: '采样批 ' + key, sources,
+    sampled: at(1), ...options,
+  };
+}
+
+export function rule(key, options = {}) {
+  return {
+    kind: 'coverage-rule', collection: 'readings', takesEffect: at(8),
+    minimumSources: 1, minimumBatches: 1, note: '按采样批计独立来源', ...options,
+  };
+}
+
 export function temp(work) {
   const directory = mkdtempSync(join(tmpdir(), 'language-provenance-'));
   try {

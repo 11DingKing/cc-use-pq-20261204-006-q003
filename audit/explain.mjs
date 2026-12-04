@@ -1,7 +1,8 @@
 import { releaseOf, releaseStatus } from '../distribution/outbox.mjs';
 import { closure, nodeOf } from '../lineage/nodes.mjs';
+import { currentRule, ruleFor, ruleSummary } from '../lineage/policy.mjs';
 import { fits, grantOf } from '../rights/grants.mjs';
-import { allowed, collectionOf } from '../rights/registry.mjs';
+import { allowed, allowedAny, collectionOf } from '../rights/registry.mjs';
 import { fields, id, own, requireFact, order } from '../rights/values.mjs';
 import { selectPage } from './impact.mjs';
 
@@ -35,8 +36,34 @@ export function releaseEvidence(state, actor, raw, at) {
   }
   const held = item.pinned.graph.map((id) => own(state.holds, id))
     .filter((entry) => entry && !entry.recovered).map(({ id, node }) => ({ id, node }));
+  const governed = ruleFor(state, item);
   return { release: item.id, status: releaseStatus(state, item, at), held,
-    starts: item.starts, ends: item.ends, pinned: item.seal, ...selectPage([...groups.values()], raw) };
+    starts: item.starts, ends: item.ends, pinned: item.seal, rule: item.rule ?? ruleSummary(governed),
+    ...selectPage([...groups.values()], raw) };
+}
+
+// Shows the rule recorded on the package, the rule that was in force at its first
+// publication, and the current rule, so an auditor can see whether a later rule
+// required rechecking and whether the past decision stayed as it was.
+export function releaseHistory(state, actor, raw, at) {
+  fields(raw, ['release']);
+  const item = releaseOf(state, raw.release);
+  allowedAny(state, actor, ['auditor', 'reviewer'], item.collection);
+  const current = currentRule(state, item.collection, at);
+  const live = item.published ? currentRule(state, item.collection, item.published.at) : null;
+  const status = releaseStatus(state, item, at);
+  const governing = item.published ? live : current;
+  return {
+    release: item.id, collection: item.collection, status,
+    proposedRule: item.rule ?? null,
+    firstPublished: item.published ?? null,
+    publishedUnderRule: live ? ruleSummary(live) : null,
+    currentRule: current ? ruleSummary(current) : null,
+    ruleChanged: Boolean(current) && (item.rule?.id ?? null) !== current.id,
+    reviewRequired: Boolean(governing) && (item.rule?.id ?? null) !== governing.id,
+    approval: item.approved ?? null, reviews: item.reviews ?? [], review: item.review ?? null,
+    publication: item.published ?? null, prior: item.prior ?? null,
+  };
 }
 
 function rootCount(nodes) {
